@@ -3,7 +3,8 @@ APP := src.main:app
 COMPOSE := docker compose
 
 .PHONY: help install run ruff-check ruff-format test test-unit test-integration \
-test-api test-e2e test-cov migrate up down
+test-api test-e2e test-cov migrate up-db down worker-restart rebuild-run logs-worker logs-app \
+logs-neo logs-psql
 
 
 help:
@@ -12,6 +13,10 @@ help:
 	@printf "  make up                 - Поднять Docker-контейнеры\n"
 	@printf "  make down               - Остановить Docker-контейнеры\n"
 	@printf "  make run                - Запустить приложение\n"
+	@printf "  make worker-restart     - Перезапустить worker\n"
+	@printf "  make rebuild-run        - Пересобрать образ и поднять\n"
+	@printf "  make logs-worker        - Логи Celery worker\n"
+	@printf "  make logs-app           - Логи FastAPI \n"
 	@printf "  make ruff-check         - Проверить код линтером\n"
 	@printf "  make ruff-format        - Отформатировать код\n"
 	@printf "  make test               - Запустить все тесты\n"
@@ -25,7 +30,7 @@ help:
 install:
 	uv sync
 
-up:
+up-db:
 	$(COMPOSE) up -d --wait postgres neo4j redis
 
 down:
@@ -33,6 +38,24 @@ down:
 
 run: up
 	$(UV) uvicorn $(APP)
+
+worker-restart:
+	$(COMPOSE) restart celery_worker
+
+rebuild-run:
+	$(COMPOSE) up --build
+
+logs-worker:
+	$(COMPOSE) logs celery_worker
+
+logs-app:
+	$(COMPOSE) logs app
+
+logs-neo:
+	$(COMPOSE) logs neo4j
+
+logs-psql:
+	$(COMPOSE) logs postgres
 
 ruff-check:
 	$(UV) ruff check .
@@ -62,4 +85,3 @@ test-cov:
 
 migrate: up
 	$(UV) piccolo migrations forwards tables
-

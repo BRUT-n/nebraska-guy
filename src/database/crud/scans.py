@@ -59,6 +59,18 @@ async def update_scan_status(scan_id: int, new_status: str) -> bool:
     return len(updated_rows) > 0
 
 
+async def update_start_time(scan_id: int) -> bool:
+    """
+    Записывает время начала сканирования, когда Celery берет задачу в работу.
+    """
+    updated_rows = (
+        await Scan.update({Scan.started_at: datetime.now(UTC)})
+        .where(Scan.scan_id == scan_id)
+        .returning(Scan.scan_id)
+    )
+    return len(updated_rows) > 0
+
+
 async def finalize_scan(
     scan_id: int,
     status: str,

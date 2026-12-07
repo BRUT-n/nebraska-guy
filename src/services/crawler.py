@@ -10,7 +10,7 @@ from src.database.crud.nodes import (
     get_package_node,
     update_scan_node_status,
 )
-from src.database.crud.scans import finalize_scan, update_scan_status
+from src.database.crud.scans import finalize_scan, update_scan_status, update_start_time
 from src.database.graph_models import PackageNode
 from src.exceptions import BaseAppError, PackageNotFoundError, PyPIClientError
 from src.models.requirement import ParsedDependency
@@ -131,13 +131,17 @@ async def run_scan(
     max_nodes: int = DEFAULT_MAX_NODES,
 ) -> CrawlContext:
     """
-    Запускает обход по пакетам. Финализирует скан.
+    Запускает обход по пакетам.
+    Обновляет статус в Postgres и Neo4j, ствит время начала обхода ->
+    обходит пакеты -> записывает актуальный статус -> финализирует скан.
     """
     ctx = CrawlContext(scan_id, max_depth, max_nodes)
 
     # записывает запущенный статус в двух БД
     await update_scan_status(scan_id=scan_id, new_status="running")
     scan_node = await create_scan_node(scan_id=scan_id, root_package=root_package, status="running")
+    # записывает время начала сканирования
+    await update_start_time(scan_id=scan_id)
 
     try:
         root_package_node = await _visit_package(
