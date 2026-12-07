@@ -38,7 +38,7 @@ async def redis_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Комбинирует lifespan Neo4j и установку схемы.
+    Комбинирует lifespan Neo4j, Redis и установку схемы.
     """
     async with neo4j_lifespan(app), redis_lifespan(app):
         await install_graph_schema()

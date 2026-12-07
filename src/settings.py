@@ -31,10 +31,11 @@ def build_neo4j_url() -> str:
     return f"bolt://{user}:{password}@{host}:{port}"
 
 
-def build_redis_url() -> str:
+def build_redis_url(db_num: int) -> str:
     """
-    Собирает URL подключения redis из переменных окружения
+    Собирает URL подключения redis из переменных окружения с указанием хранилища.
     """
     host = os.environ.get("REDIS_HOST", "localhost")
     port = os.environ.get("REDIS_PORT", "6379")
-    return f"redis://{host}:{port}/0"
+    password = os.environ.get("REDIS_PASSWORD")
+    return f"redis://:{password}@{host}:{port}/{db_num}"
