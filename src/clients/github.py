@@ -7,6 +7,7 @@ import httpx
 
 from src.exceptions import GitHubClientError, NoCommitsError, RepoNotFoundError
 from src.models.github import GitHubRepoInfo
+from src.services.scoring import compute_bus_factor
 
 GITHUB_API_URL = "https://api.github.com"
 USER_AGENT = "nebraska-guy/0.1.0 (https://github.com/BRUT-n/nebraska-guy)"
@@ -89,6 +90,7 @@ async def get_repo_base_info(owner: str, repo: str) -> GitHubRepoInfo:
     data = response.json()
     pushed_at_raw = data.get("pushed_at")
     pushed_at_datetime = datetime.fromisoformat(pushed_at_raw) if pushed_at_raw else None
+    open_issues_count = data.get("open_issues_count")
 
     return GitHubRepoInfo(
         owner=owner,
@@ -96,38 +98,35 @@ async def get_repo_base_info(owner: str, repo: str) -> GitHubRepoInfo:
         stars=data.get("stargazers_count", 0),
         archived=data.get("archived", False),
         pushed_at=pushed_at_datetime,
+        open_issues_count=open_issues_count,
     )
 
 
-async def get_contributors_count(owner: str, repo: str) -> int:
+# get_contributors_count
+async def get_contributors(owner: str, repo: str) -> tuple[list[dict], int]:
     """
     Возвращает количество контрибьюторов или None, если репо не найден.
     """
     url = f"{GITHUB_API_URL}/repos/{owner}/{repo}/contributors"
 
-    # Общее число авторов вычисляется по номеру последней страницы
-    # Поэтому запрос 1 элемента (контрибьютора) на страницу
-    params = {"per_page": 1, "anon": "true"}
+    params = {"per_page": 100, "anon": "true"}
 
     response = await _request("GET", url, params)
     if response is None:
         raise RepoNotFoundError(f"Cannot get contributors: Repository '{owner}/{repo}' not found")
 
-    # В GitHub API нет прямого поля "contributors_count".
-    # МЕХАНИКА: служебный HTTP-заголовок 'Link'.
-    # Если страниц много, GitHub возвращает ссылку на последнюю страницу (rel="last").
-    # Так как на одной странице ровно 1 объект (per_page=1),
-    # то номер последней страницы равен общему количеству контрибьюторов.
+    data = response.json()
+
+    # число контрибьюторов если страница одна
+    total = len(data)
     if "last" in response.links:
         last_url = response.links["last"]["url"]
         page_number = httpx.URL(last_url).params.get("page")
         if page_number and page_number.isdigit():
-            return int(page_number)
+            # число контрибьюторов если странци больше одной
+            total = int(page_number) * 100
 
-    # Если ссылки "last" в заголовках нет, значит, страниц больше одной не появилось.
-    # Все авторы (0 или 1 человек) уместились в первый единственный ответ.
-    # В этом случае просто возвращаем количество элементов в JSON-массиве.
-    return len(response.json())
+    return data, total
 
 
 async def get_last_commit_at(owner: str, repo: str) -> datetime:
@@ -159,27 +158,32 @@ async def fetch_repo_info_for_node(owner: str, repo: str) -> dict:
 
     results = await asyncio.gather(
         get_repo_base_info(owner, repo),
-        get_contributors_count(owner, repo),
+        get_contributors(owner, repo),
         get_last_commit_at(owner, repo),
         return_exceptions=True,
     )
-    repo_base_info, cont_count, last_commit_info = results
+    repo_base_info, contributors_data, last_commit_info = results
 
     if isinstance(repo_base_info, GitHubRepoInfo):
         full_node_data["stars"] = repo_base_info.stars
         full_node_data["is_archived"] = repo_base_info.archived
         full_node_data["last_commit_at"] = repo_base_info.pushed_at
+        full_node_data["open_issues_count"] = repo_base_info.open_issues_count
     elif isinstance(repo_base_info, GitHubClientError):
-        logger.warning("%s", repo_base_info)
+        logger.warning("Ошибка получения repo_base_info: %s. Репо не найден.", repo_base_info)
 
-    if isinstance(cont_count, int):
-        full_node_data["contributors_count"] = cont_count
-    elif isinstance(cont_count, GitHubClientError):
-        logger.warning("%s", cont_count)
+    if isinstance(contributors_data, RepoNotFoundError):
+        logger.warning("Ошибка получения contributors_data: %s. Репо не найден.", contributors_data)
+    elif isinstance(contributors_data, BaseException):
+        logger.error("Ошибка при получении контрибьюторов: %s", contributors_data)
+    elif contributors_data is not None:
+        contributors_list, contributors_count = contributors_data
+        full_node_data["contributors_count"] = contributors_count
+        full_node_data["bus_factor"] = compute_bus_factor(contributors_list)
 
     if isinstance(last_commit_info, datetime):
         full_node_data["last_commit_at"] = last_commit_info
     elif isinstance(last_commit_info, GitHubClientError):
-        logger.warning("%s", last_commit_info)
+        logger.warning("Ошибка при получении last_commit_info: %s", last_commit_info)
 
     return full_node_data

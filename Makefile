@@ -10,9 +10,10 @@ logs-neo logs-psql
 help:
 	@echo "Доступные команды:"
 	@printf "  make install            - Установить зависимости\n"
-	@printf "  make up                 - Поднять Docker-контейнеры\n"
+	@printf "  make up-db              - Поднять Docker-контейнеры без app\n"
 	@printf "  make down               - Остановить Docker-контейнеры\n"
-	@printf "  make run                - Запустить приложение\n"
+	@printf "  make run-local          - Запустить приложение локально\n"
+	@printf "  make run-all            - Запустить все Docker-контейнеры\n"
 	@printf "  make worker-restart     - Перезапустить worker\n"
 	@printf "  make rebuild-run        - Пересобрать образ и поднять\n"
 	@printf "  make logs-worker        - Логи Celery worker\n"
@@ -31,13 +32,16 @@ install:
 	uv sync
 
 up-db:
-	$(COMPOSE) up -d --wait postgres neo4j redis
+	$(COMPOSE) up -d --wait postgres neo4j redis celery_worker
 
 down:
 	$(COMPOSE) down
 
-run: up
+run-local: up-db
 	$(UV) uvicorn $(APP)
+
+run-all:
+	$(COMPOSE) up
 
 worker-restart:
 	$(COMPOSE) restart celery_worker

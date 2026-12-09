@@ -17,6 +17,7 @@ from src.models.requirement import ParsedDependency
 from src.services.cached_clients import cached_github_repo, cached_pypi_package
 from src.services.dependency_parser import parse_requirements
 from src.services.github_link import extract_github_repo
+from src.services.metrics import update_metrics_for_scan
 
 DEFAULT_MAX_DEPTH = 10
 DEFAULT_MAX_NODES = 1000
@@ -155,6 +156,11 @@ async def run_scan(
 
         if root_package_node is not None:
             await create_includes_edge(scan_node, root_package_node)
+
+        try:
+            await update_metrics_for_scan(scan_id)
+        except Exception:
+            logger.exception("Metrics computation failed for scan %d", scan_id)
 
         # вычисление финального статуса
         if ctx.failed_packages:
