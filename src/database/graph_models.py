@@ -49,6 +49,9 @@ class PackageNode(AsyncStructuredNode):
     is_archived = BooleanProperty()
     github_repo_url = StringProperty()
     stars = IntegerProperty()
+    open_issues_count = IntegerProperty()
+    dependencies_count = IntegerProperty()
+    used_by_count = IntegerProperty()
     bus_factor = IntegerProperty()
     fragility_score = FloatProperty()
 

@@ -13,3 +13,4 @@ class GitHubRepoInfo(BaseModel):
     stars: int
     archived: bool
     pushed_at: datetime | None
+    open_issues_count: int = 0
