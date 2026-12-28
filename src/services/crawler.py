@@ -17,6 +17,7 @@ from src.models.requirement import ParsedDependency
 from src.services.cached_clients import cached_github_repo, cached_pypi_package
 from src.services.dependency_parser import parse_requirements
 from src.services.github_link import extract_github_repo
+from src.services.graph_memo import cache_all_subgraphs, copy_subgraph_to_scan, get_cached_subgraph
 from src.services.metrics import update_metrics_for_scan
 
 DEFAULT_MAX_DEPTH = 10
@@ -36,6 +37,7 @@ class CrawlContext:
     max_nodes: int = DEFAULT_MAX_NODES
     nodes_count: int = 0
     failed_packages: list[str] = field(default_factory=list)
+    is_truncated: bool = False
 
 
 async def _get_or_create_package_node(
@@ -43,20 +45,43 @@ async def _get_or_create_package_node(
     package_name: str,
 ) -> tuple[PackageNode | None, list[ParsedDependency]]:
     """
-    Возвращает узел пакета из БД и список его зависимостей (если пакет скачан впервые).
-    Встроено кеширование.
+    Возвращает узел пакета и список его прямых зависимостей для рекурсии.
+
+    Порядок проверок:
+      1. Узел уже в Neo4j (этот скан) → возврат с пустым deps (защита от циклов)
+      2. PyPI-данные (через Redis-кэш) → info
+      3. Мемоизация подграфа (Redis) → если HIT — копирование + возврат
+      4. MISS → обычное создание (PyPI + GitHub + create_package_node)
+
+    Пустой deps = «не идти в рекурсию» (дети уже в графе или будут).
     """
+    # если узел уже обработан в этом скане (защита от циклов и дублей)
     existing_package_node = await get_package_node(ctx.scan_id, package_name, "pypi")
     if existing_package_node is not None:
         return existing_package_node, []
 
-    # получения информации от PyPI
+    # получения информации от PyPI (либо из кеша, либо напрямую)
     try:
         info = await cached_pypi_package(package_name)
     except (PackageNotFoundError, PyPIClientError) as exc:
         logger.warning("PyPI failed for %s: %s", package_name, exc)
         ctx.failed_packages.append(package_name)
         return None, []
+
+    # мемоизация подграфа - проверка в Redis по ключу
+    cached = await get_cached_subgraph(package_name, info.version)
+    if cached is not None:
+        logger.info("Memo HIT for %s:%s", package_name, info.version)
+        # копирование узлов и связей подграфа
+        await copy_subgraph_to_scan(ctx.scan_id, cached)
+
+        # получение корневого узела скопированного подграфа как объект PackageNode
+        copied_node = await get_package_node(ctx.scan_id, package_name, "pypi")
+        if copied_node is not None:
+            ctx.nodes_count += len(cached.get("nodes", []))
+            return copied_node, []
+
+        logger.warning("Memo HIT but node missing, falling back to full fetch: %s", package_name)
 
     # получение полей с github
     github_fields = {}
@@ -94,6 +119,7 @@ async def _visit_package(
     # проверяет лимиты нодов
     if ctx.nodes_count >= ctx.max_nodes:
         logger.warning("max_nodes=%d reached at %s", ctx.max_nodes, package_name)
+        ctx.is_truncated = True
         return None
 
     # поиск или создание пакета с зависимостями в БД
@@ -121,6 +147,8 @@ async def _visit_package(
                 constraint=dep.version_spec,
                 dependency_type=dep.dependency_type.value,
             )
+    elif deps:
+        ctx.is_truncated = True
 
     return node
 
@@ -156,6 +184,19 @@ async def run_scan(
 
         if root_package_node is not None:
             await create_includes_edge(scan_node, root_package_node)
+
+        if not ctx.is_truncated and not ctx.failed_packages:
+            try:
+                await cache_all_subgraphs(scan_id)
+            except Exception:
+                logger.exception("Subgraph caching failed for scan %d", scan_id)
+        else:
+            logger.info(
+                "Skip caching for scan %d: truncated=%s, failed_packages=%d",
+                scan_id,
+                ctx.is_truncated,
+                len(ctx.failed_packages),
+            )
 
         try:
             await update_metrics_for_scan(scan_id)
